@@ -101,6 +101,13 @@ impl Default for SerializerConfig {
 }
 
 impl SerializerConfig {
+    /// The default configuration of the functions of the crate.
+    ///
+    /// The functions that exist for every type refer to it rather than
+    /// create a configuration they would have to drop.
+    #[cfg(not(json5))]
+    pub(crate) const DEFAULT: &'static SerializerConfig = &SerializerConfig::new();
+
     /// Creates the default configuration.
     pub const fn new() -> SerializerConfig {
         SerializerConfig {
@@ -971,7 +978,7 @@ pub fn to_writer<W: std::io::Write, T: Serialize + ?Sized>(
     writer: W,
     value: &T,
 ) -> Result<(), Error> {
-    SerializerConfig::new().to_writer(writer, value)
+    SerializerConfig::DEFAULT.to_writer(writer, value)
 }
 
 /// Serializes a value as JSON5 to a writer.
@@ -1195,6 +1202,14 @@ impl Output {
         Ok(())
     }
 
+    /// Writes an atom that is not the value of the event (like the
+    /// fallback of an extension value), the fast path exists once.
+    #[cold]
+    #[inline(never)]
+    fn write_atom_cold(&mut self, atom: Atom) -> Result<(), Error> {
+        self.write_atom(atom)
+    }
+
     #[inline(never)]
     fn write_other_atom(&mut self, atom: Atom) -> Result<(), Error> {
         match atom {
@@ -1208,7 +1223,7 @@ impl Output {
             // their value
             Atom::Implicit(ref val) => match json_literal(val) {
                 Some(text) => self.write_str(text),
-                None => return self.write_atom(val.value().to_atom()),
+                None => return self.write_atom_cold(val.value().to_atom()),
             },
             _ => return Err(Error::new(ErrorKind::UnsupportedType, "unknown atom")),
         }
@@ -1320,27 +1335,17 @@ impl Output {
             return Ok(());
         }
         match ext.fallback() {
-            Atom::Str(val) | Atom::Lexical(val) => self.write_escaped_str(&val),
-            Atom::Char(c) => self.write_escaped_str(c.encode_utf8(&mut [0u8; 4])),
-            Atom::U64(val) => {
-                self.write_char('"');
-                self.write_u64(val);
-                self.write_char('"');
-            }
-            Atom::I64(val) => {
-                self.write_char('"');
-                self.write_i64(val);
-                self.write_char('"');
-            }
-            Atom::Bool(val) => self.write_str(if val { "\"true\"" } else { "\"false\"" }),
-            _ => {
-                return Err(Error::new(
-                    ErrorKind::UnsupportedType,
-                    "JSON does not support this value for map keys",
-                ));
-            }
+            atom @ (Atom::Str(_)
+            | Atom::Lexical(_)
+            | Atom::Char(_)
+            | Atom::U64(_)
+            | Atom::I64(_)
+            | Atom::Bool(_)) => self.write_key_text(atom),
+            _ => Err(Error::new(
+                ErrorKind::UnsupportedType,
+                "JSON does not support this value for map keys",
+            )),
         }
-        Ok(())
     }
 
     /// Writes an extension value.
@@ -1384,25 +1389,26 @@ impl Output {
             return Ok(());
         }
         match ext.fallback() {
-            Atom::Null => self.write_str("null"),
-            Atom::Bool(val) => self.write_str(if val { "true" } else { "false" }),
-            Atom::Str(val) | Atom::Lexical(val) => self.write_escaped_str(&val),
-            Atom::Char(c) => self.write_escaped_str(c.encode_utf8(&mut [0u8; 4])),
-            Atom::U64(val) => self.write_u64(val),
-            Atom::I64(val) => self.write_i64(val),
-            Atom::F64(val) => self.write_float(val),
-            Atom::F32(val) => self.write_float(val),
             // like in TOML the fallbacks of extension values are never
             // sequences
-            Atom::Bytes(val) => self.write_bytes_str(&val, val.fallback),
-            _ => {
-                return Err(Error::new(
-                    ErrorKind::UnsupportedType,
-                    "JSON does not support this value",
-                ));
+            Atom::Bytes(val) => {
+                self.write_bytes_str(&val, val.fallback);
+                Ok(())
             }
+            atom @ (Atom::Null
+            | Atom::Bool(_)
+            | Atom::Str(_)
+            | Atom::Lexical(_)
+            | Atom::Char(_)
+            | Atom::U64(_)
+            | Atom::I64(_)
+            | Atom::F64(_)
+            | Atom::F32(_)) => self.write_atom_cold(atom),
+            _ => Err(Error::new(
+                ErrorKind::UnsupportedType,
+                "JSON does not support this value",
+            )),
         }
-        Ok(())
     }
 
     fn write_int<I: core::fmt::Display>(&mut self, val: I) {
@@ -1512,12 +1518,16 @@ static ESCAPE: [u8; 256] = [
 #[cfg(not(json5))]
 #[inline]
 pub fn to_string<T: Serialize + ?Sized>(value: &T) -> Result<String, Error> {
-    SerializerConfig::new().to_string(value)
+    SerializerConfig::DEFAULT.to_string(value)
 }
 
 /// The configuration of [`to_string`] and [`to_writer`].
+///
+/// A reference, so that the functions that exist for every type do not
+/// create a configuration they would have to drop.
 #[cfg(json5)]
-const JSON5_CONFIG: SerializerConfig = SerializerConfig::builder().non_finite_floats(true).build();
+const JSON5_CONFIG: &SerializerConfig =
+    &SerializerConfig::builder().non_finite_floats(true).build();
 
 /// Serializes a value to JSON5.
 ///

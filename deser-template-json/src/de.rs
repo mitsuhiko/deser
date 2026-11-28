@@ -42,6 +42,12 @@ impl Default for DeserializerConfig {
 }
 
 impl DeserializerConfig {
+    /// The default configuration of the functions of the crate.
+    ///
+    /// The functions that exist for every type refer to it rather than
+    /// create a configuration they would have to drop.
+    pub(crate) const DEFAULT: &'static DeserializerConfig = &DeserializerConfig::new();
+
     /// Creates the default configuration.
     pub const fn new() -> DeserializerConfig {
         DeserializerConfig {
@@ -655,7 +661,7 @@ impl<'a> de::Deserializer<'a> for Deserializer<'a> {
 /// with [`Trailing::Newline`].  This uses the default
 /// [`DeserializerConfig`].
 pub fn from_str<'de, T: Deserialize<'de>>(s: &'de str) -> Result<T, Error> {
-    DeserializerConfig::new().from_str(s)
+    DeserializerConfig::DEFAULT.from_str(s)
 }
 
 /// Deserializes JSON from the given bytes.
@@ -664,5 +670,5 @@ pub fn from_str<'de, T: Deserialize<'de>>(s: &'de str) -> Result<T, Error> {
 /// strings are validated while parsing (see [`Deserializer::from_slice`]).
 /// This uses the default [`DeserializerConfig`].
 pub fn from_slice<'de, T: Deserialize<'de>>(bytes: &'de [u8]) -> Result<T, Error> {
-    DeserializerConfig::new().from_slice(bytes)
+    DeserializerConfig::DEFAULT.from_slice(bytes)
 }

@@ -28,6 +28,12 @@ pub struct DeserializerConfig {
 }
 
 impl DeserializerConfig {
+    /// The default configuration of the functions of the crate.
+    ///
+    /// The functions that exist for every type refer to it rather than
+    /// create a configuration they would have to drop.
+    pub(crate) const DEFAULT: &'static DeserializerConfig = &DeserializerConfig::new();
+
     /// Creates the default configuration.
     pub const fn new() -> DeserializerConfig {
         DeserializerConfig {
@@ -342,7 +348,7 @@ impl BytesEncoding for PhpStrings {
 /// assert_eq!(package.tags, ["a", "b"]);
 /// ```
 pub fn from_slice<'de, T: Deserialize<'de>>(input: &'de [u8]) -> Result<T, Error> {
-    DeserializerConfig::new().from_slice(input)
+    DeserializerConfig::DEFAULT.from_slice(input)
 }
 
 /// Deserializes a value of PHP's serialization format from a string.
@@ -354,5 +360,5 @@ pub fn from_slice<'de, T: Deserialize<'de>>(input: &'de [u8]) -> Result<T, Error
 /// assert_eq!(value, [1, 2]);
 /// ```
 pub fn from_str<'de, T: Deserialize<'de>>(input: &'de str) -> Result<T, Error> {
-    DeserializerConfig::new().from_str(input)
+    DeserializerConfig::DEFAULT.from_str(input)
 }

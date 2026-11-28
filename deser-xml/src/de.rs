@@ -34,6 +34,12 @@ impl Default for DeserializerConfig {
 }
 
 impl DeserializerConfig {
+    /// The default configuration of the functions of the crate.
+    ///
+    /// The functions that exist for every type refer to it rather than
+    /// create a configuration they would have to drop.
+    pub(crate) const DEFAULT: &'static DeserializerConfig = &DeserializerConfig::new();
+
     /// Creates the default configuration.
     pub const fn new() -> DeserializerConfig {
         DeserializerConfig {
@@ -302,12 +308,12 @@ impl Default for DeserializerConfigBuilder {
 /// assert_eq!(link.href, "/x");
 /// ```
 pub fn from_str<'de, T: Deserialize<'de>>(s: &'de str) -> Result<T, Error> {
-    DeserializerConfig::new().from_str(s)
+    DeserializerConfig::DEFAULT.from_str(s)
 }
 
 /// Deserializes a value from UTF-8 encoded XML.
 pub fn from_slice<'de, T: Deserialize<'de>>(bytes: &'de [u8]) -> Result<T, Error> {
-    DeserializerConfig::new().from_slice(bytes)
+    DeserializerConfig::DEFAULT.from_slice(bytes)
 }
 
 /// Deserializes XML documents.

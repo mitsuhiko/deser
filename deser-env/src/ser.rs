@@ -74,6 +74,12 @@ impl Default for SerializerConfig {
 }
 
 impl SerializerConfig {
+    /// The default configuration of the functions of the crate.
+    ///
+    /// The functions that exist for every type refer to it rather than
+    /// create a configuration they would have to drop.
+    pub(crate) const DEFAULT: &'static SerializerConfig = &SerializerConfig::new();
+
     /// Creates the default configuration.
     pub const fn new() -> SerializerConfig {
         SerializerConfig {
@@ -253,7 +259,7 @@ pub fn to_vars<T: Serialize + ?Sized>(
     prefix: &str,
     value: &T,
 ) -> Result<Vec<(String, String)>, Error> {
-    SerializerConfig::new().to_vars(prefix, value)
+    SerializerConfig::DEFAULT.to_vars(prefix, value)
 }
 
 /// A container that is being written.

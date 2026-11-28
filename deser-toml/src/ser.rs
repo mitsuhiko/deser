@@ -32,6 +32,12 @@ pub struct SerializerConfig {
 }
 
 impl SerializerConfig {
+    /// The default configuration of the functions of the crate.
+    ///
+    /// The functions that exist for every type refer to it rather than
+    /// create a configuration they would have to drop.
+    pub(crate) const DEFAULT: &'static SerializerConfig = &SerializerConfig::new();
+
     /// Creates the default configuration.
     pub const fn new() -> SerializerConfig {
         SerializerConfig {
@@ -329,7 +335,7 @@ pub fn to_writer<W: std::io::Write, T: Serialize + ?Sized>(
     writer: W,
     value: &T,
 ) -> Result<(), Error> {
-    SerializerConfig::new().to_writer(writer, value)
+    SerializerConfig::DEFAULT.to_writer(writer, value)
 }
 
 /// Serializes a value to TOML.
@@ -348,7 +354,7 @@ pub fn to_writer<W: std::io::Write, T: Serialize + ?Sized>(
 /// );
 /// ```
 pub fn to_string<T: Serialize + ?Sized>(value: &T) -> Result<String, Error> {
-    SerializerConfig::new().to_string(value)
+    SerializerConfig::DEFAULT.to_string(value)
 }
 
 /// A map or sequence that is being built.

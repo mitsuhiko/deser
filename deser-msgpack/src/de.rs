@@ -25,6 +25,12 @@ pub struct DeserializerConfig {
 }
 
 impl DeserializerConfig {
+    /// The default configuration of the functions of the crate.
+    ///
+    /// The functions that exist for every type refer to it rather than
+    /// create a configuration they would have to drop.
+    pub(crate) const DEFAULT: &'static DeserializerConfig = &DeserializerConfig::new();
+
     /// Creates the default configuration.
     pub const fn new() -> DeserializerConfig {
         DeserializerConfig {
@@ -305,5 +311,5 @@ impl<'a> de::Deserializer<'a> for Deserializer<'a> {
 /// The input must contain exactly one item.  This uses the default
 /// [`DeserializerConfig`].
 pub fn from_slice<'de, T: Deserialize<'de>>(input: &'de [u8]) -> Result<T, Error> {
-    DeserializerConfig::new().from_slice(input)
+    DeserializerConfig::DEFAULT.from_slice(input)
 }

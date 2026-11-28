@@ -37,6 +37,12 @@ pub struct SerializerConfig {
 }
 
 impl SerializerConfig {
+    /// The default configuration of the functions of the crate.
+    ///
+    /// The functions that exist for every type refer to it rather than
+    /// create a configuration they would have to drop.
+    pub(crate) const DEFAULT: &'static SerializerConfig = &SerializerConfig::new();
+
     /// Creates the default configuration.
     pub const fn new() -> SerializerConfig {
         SerializerConfig {
@@ -513,7 +519,7 @@ pub fn to_writer<W: std::io::Write, T: Serialize + ?Sized>(
     writer: W,
     value: &T,
 ) -> Result<(), Error> {
-    SerializerConfig::new().to_writer(writer, value)
+    SerializerConfig::DEFAULT.to_writer(writer, value)
 }
 
 /// Serializes a value to an XML property list.
@@ -525,14 +531,14 @@ pub fn to_writer<W: std::io::Write, T: Serialize + ?Sized>(
 /// assert!(bytes.ends_with(b"<array>\n\t<string>a</string>\n\t<string>b</string>\n</array>\n</plist>\n"));
 /// ```
 pub fn to_vec<T: Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, Error> {
-    SerializerConfig::new().to_vec(value)
+    SerializerConfig::DEFAULT.to_vec(value)
 }
 
 /// Serializes a value to an XML property list in a string.
 ///
 /// This uses the default [`SerializerConfig`].
 pub fn to_string<T: Serialize + ?Sized>(value: &T) -> Result<String, Error> {
-    SerializerConfig::new().to_string(value)
+    SerializerConfig::DEFAULT.to_string(value)
 }
 
 /// A value of a property list.

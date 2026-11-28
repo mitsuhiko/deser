@@ -500,5 +500,5 @@ impl DeserializerConfig {
 /// ```
 #[cfg(feature = "io")]
 pub fn from_reader<T: DeserializeOwned, R: Read>(reader: R) -> Result<T, Error> {
-    DeserializerConfig::new().from_reader(reader)
+    DeserializerConfig::DEFAULT.from_reader(reader)
 }

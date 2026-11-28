@@ -40,6 +40,12 @@ impl Default for SerializerConfig {
 }
 
 impl SerializerConfig {
+    /// The default configuration of the functions of the crate.
+    ///
+    /// The functions that exist for every type refer to it rather than
+    /// create a configuration they would have to drop.
+    pub(crate) const DEFAULT: &'static SerializerConfig = &SerializerConfig::new();
+
     /// Creates the default configuration.
     pub const fn new() -> SerializerConfig {
         SerializerConfig {
@@ -305,7 +311,7 @@ pub fn to_writer<W: std::io::Write, T: Serialize + ?Sized>(
     writer: W,
     value: &T,
 ) -> Result<(), Error> {
-    SerializerConfig::new().to_writer(writer, value)
+    SerializerConfig::DEFAULT.to_writer(writer, value)
 }
 
 /// Serializes a value into a pickle.
@@ -325,7 +331,7 @@ pub fn to_writer<W: std::io::Write, T: Serialize + ?Sized>(
 /// );
 /// ```
 pub fn to_vec<T: Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, Error> {
-    SerializerConfig::new().to_vec(value)
+    SerializerConfig::DEFAULT.to_vec(value)
 }
 
 /// Serializes the value of a driver.

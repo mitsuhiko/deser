@@ -43,6 +43,12 @@ impl Default for DeserializerConfig {
 }
 
 impl DeserializerConfig {
+    /// The default configuration of the functions of the crate.
+    ///
+    /// The functions that exist for every type refer to it rather than
+    /// create a configuration they would have to drop.
+    pub(crate) const DEFAULT: &'static DeserializerConfig = &DeserializerConfig::new();
+
     /// Creates the default configuration.
     pub const fn new() -> DeserializerConfig {
         DeserializerConfig {

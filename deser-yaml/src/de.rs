@@ -52,6 +52,12 @@ impl Default for DeserializerConfig {
 }
 
 impl DeserializerConfig {
+    /// The default configuration of the functions of the crate.
+    ///
+    /// The functions that exist for every type refer to it rather than
+    /// create a configuration they would have to drop.
+    pub(crate) const DEFAULT: &'static DeserializerConfig = &DeserializerConfig::new();
+
     /// Creates the default configuration.
     pub const fn new() -> DeserializerConfig {
         DeserializerConfig {
@@ -1188,7 +1194,7 @@ impl<'a> de::Deserializer<'a> for Deserializer<'a> {
 /// document at all, for instance an empty file) is deserialized as null.
 /// This uses the default [`DeserializerConfig`].
 pub fn from_str<'de, T: Deserialize<'de>>(s: &'de str) -> Result<T, Error> {
-    DeserializerConfig::new().from_str(s)
+    DeserializerConfig::DEFAULT.from_str(s)
 }
 
 /// Deserializes a value from YAML in a byte slice.
@@ -1196,7 +1202,7 @@ pub fn from_str<'de, T: Deserialize<'de>>(s: &'de str) -> Result<T, Error> {
 /// The input must be UTF-8.  Otherwise this works like [`from_str`].  This
 /// uses the default [`DeserializerConfig`].
 pub fn from_slice<'de, T: Deserialize<'de>>(bytes: &'de [u8]) -> Result<T, Error> {
-    DeserializerConfig::new().from_slice(bytes)
+    DeserializerConfig::DEFAULT.from_slice(bytes)
 }
 
 /// Deserializes the single document of a stream into the sink of a value
