@@ -56,6 +56,9 @@ pub struct SerializeDriver<'a> {
     // last event can borrow from it.  If the flag is set, `finish` needs to
     // be called on it.
     needs_finish: Option<(Held, bool)>,
+    // A value that the value of the frame on the top forwarded to and if
+    // it's a key, `drive` serializes it next (see `drive_value`).
+    forwarded: Option<(Held, bool)>,
     stack: Vec<Frame>,
     // `true` if `next` returned an event.  Its event data is detached on the
     // next call.
@@ -183,6 +186,8 @@ impl<'a> Drop for SerializeDriver<'a> {
         let frames = DropInReverse(&mut self.stack);
         let needs_finish = self.needs_finish.take();
         let next_value = self.next_value.take();
+        let forwarded = self.forwarded.take();
+        drop(forwarded);
         drop(next_value);
         drop(needs_finish);
         while let Some(frame) = frames.0.pop() {
@@ -422,31 +427,28 @@ impl<C: Callback> PlainDelivery<'_, '_, C> {
     }
 }
 
+// Only called through the vtable of `PlainSink`: inlinable methods would
+// be copied into every codegen unit that creates the vtable.
 impl<C: Callback> PlainSink for PlainDelivery<'_, '_, C> {
-    #[inline]
     fn atom(&mut self, atom: Atom<'_>) -> Result<(), Error> {
         self.begin(Event::Atom(atom))
     }
 
-    #[inline]
     fn seq_start(&mut self, shape: ContainerShape) -> Result<(), Error> {
         self.driver.state.depth += 1;
         self.begin(Event::SeqStart(shape))
     }
 
-    #[inline]
     fn seq_end(&mut self) -> Result<(), Error> {
         self.driver.state.depth -= 1;
         self.driver.deliver(self.f, Event::SeqEnd, field_key())
     }
 
-    #[inline]
     fn map_start(&mut self, shape: ContainerShape) -> Result<(), Error> {
         self.driver.state.depth += 1;
         self.begin(Event::MapStart(shape))
     }
 
-    #[inline]
     fn map_end(&mut self) -> Result<(), Error> {
         self.driver.state.depth -= 1;
         self.driver.deliver(self.f, Event::MapEnd, field_key())
@@ -457,7 +459,6 @@ impl<C: Callback> PlainSink for PlainDelivery<'_, '_, C> {
         self.driver.state.is_map_key = true;
     }
 
-    #[inline]
     fn field(&mut self, name: &str) -> Result<(), Error> {
         self.driver.state.is_map_key = true;
         self.begin(Event::Atom(Atom::Str(Text::borrowed(name))))
@@ -488,6 +489,7 @@ impl<'a> SerializeDriver<'a> {
             // SAFETY: the driver cannot outlive 'a
             next_value: Some(unsafe { Held::new(SerializeHandle::from(serializable)) }),
             needs_finish: None,
+            forwarded: None,
             stack,
             delivered: false,
             _marker: PhantomData,
@@ -703,24 +705,25 @@ impl<'a> SerializeDriver<'a> {
         if self.layers.is_empty() {
             f.call(event, value, &mut self.state)?;
         } else {
-            self.deliver_layered(
-                &mut |event, value, state| f.call(event, value, state),
-                event,
-                value,
-            )?;
+            self.deliver_layered(f, event, value)?;
         }
         self.state.clear_event_data();
         Ok(())
     }
 
     /// Passes an event through the layers.
+    ///
+    /// The closure is created here rather than in `deliver`: its body is
+    /// only called through the vtable of `EventFn` and would otherwise be
+    /// copied into every codegen unit that delivers events.
     #[inline(never)]
-    fn deliver_layered(
+    fn deliver_layered<C: Callback>(
         &mut self,
-        f: &mut EventFn<'_>,
+        f: &mut C,
         event: Event<'_>,
         value: SerializeRef<'_>,
     ) -> Result<(), Error> {
+        let f: &mut EventFn<'_> = &mut |event, value, state| f.call(event, value, state);
         Next::new(&mut self.layers, &mut self.state, f, value).emit(event)
     }
 
@@ -751,11 +754,18 @@ impl<'a> SerializeDriver<'a> {
             // SAFETY: values produced by the emitter borrow from it.  The
             // frame stays on the stack until all of them are dropped.
             let emitter = unsafe { &mut *(&mut frame.emitter as *mut Emitter) };
+            // SAFETY (of `Held::new`): the values borrow from the emitter or
+            // the value on the top of the stack.
             let value = match emitter {
-                Emitter::Forward => {
-                    self.finish_forward()?;
-                    continue;
-                }
+                Emitter::Forward => match self.forwarded.take() {
+                    // the value it forwarded to is driven here (see
+                    // `drive_value`), the frame stays below it
+                    Some(value) => value,
+                    None => {
+                        self.finish_forward()?;
+                        continue;
+                    }
+                },
                 Emitter::IndexedStruct(fields, index) => {
                     if C::FAST {
                         *index = fields.emit_plain_fields(
@@ -781,7 +791,7 @@ impl<'a> SerializeDriver<'a> {
                                 Event::Atom(Atom::Str(Text::borrowed(key))),
                                 field_key(),
                             )?;
-                            (value, false)
+                            (unsafe { Held::new(value) }, false)
                         }
                         StructField::Skip => continue,
                         StructField::End => {
@@ -811,7 +821,7 @@ impl<'a> SerializeDriver<'a> {
                     let element = seq.element(*index, &mut self.state)?;
                     *index += 1;
                     match element {
-                        Some(value) => (value, false),
+                        Some(value) => (unsafe { Held::new(value) }, false),
                         None => {
                             self.drive_end(&mut f)?;
                             continue;
@@ -822,7 +832,7 @@ impl<'a> SerializeDriver<'a> {
                     Some((key, value)) => {
                         self.state.is_map_key = true;
                         self.deliver(&mut f, Event::Atom(Atom::Str(key.into())), field_key())?;
-                        (value, false)
+                        (unsafe { Held::new(value) }, false)
                     }
                     None => {
                         self.drive_end(&mut f)?;
@@ -830,7 +840,7 @@ impl<'a> SerializeDriver<'a> {
                     }
                 },
                 Emitter::Seq(emitter) => match emitter.next(&mut self.state)? {
-                    Some(value) => (value, false),
+                    Some(value) => (unsafe { Held::new(value) }, false),
                     None => {
                         self.drive_end(&mut f)?;
                         continue;
@@ -839,12 +849,15 @@ impl<'a> SerializeDriver<'a> {
                 Emitter::Map(emitter, is_value) => {
                     if *is_value {
                         *is_value = false;
-                        (emitter.next_value(&mut self.state)?, false)
+                        (
+                            unsafe { Held::new(emitter.next_value(&mut self.state)?) },
+                            false,
+                        )
                     } else {
                         match emitter.next_key(&mut self.state)? {
                             Some(key) => {
                                 *is_value = true;
-                                (key, true)
+                                (unsafe { Held::new(key) }, true)
                             }
                             None => {
                                 self.drive_end(&mut f)?;
@@ -854,9 +867,7 @@ impl<'a> SerializeDriver<'a> {
                     }
                 }
             };
-            // SAFETY: the value borrows from the emitter on the top of the
-            // stack.
-            self.drive_value(unsafe { Held::new(value.0) }, value.1, &mut f)?;
+            self.drive_value(value.0, value.1, &mut f)?;
         }
 
         Ok(true)
@@ -898,17 +909,6 @@ impl<'a> SerializeDriver<'a> {
         // SAFETY: the forwarded value can borrow from the value which is
         // held by the frame.  It's dropped before the frame.
         unsafe { Held::new(forwarded) }
-    }
-
-    /// Serializes a forwarded value and emits its first event.
-    #[inline(never)]
-    fn drive_forwarded<C: Callback>(
-        &mut self,
-        value: Held,
-        is_key: bool,
-        f: &mut C,
-    ) -> Result<(), Error> {
-        self.drive_value(value, is_key, f)
     }
 
     /// Serializes a value and emits its first event.
@@ -980,7 +980,10 @@ impl<'a> SerializeDriver<'a> {
             BeginKind::Seq(seq) => (Emitter::IndexedSeq(seq, 0), Event::SeqStart(shape)),
             BeginKind::Emit(Emit::Forward(forwarded)) => {
                 let forwarded = self.push_forward(value, needs_finish, forwarded);
-                return self.drive_forwarded(forwarded, is_key, f);
+                // driven by `drive_impl` once the frame is on the top, so
+                // that `drive_value` is not inlined into another function
+                self.forwarded = Some((forwarded, is_key));
+                return Ok(());
             }
             BeginKind::Plain(_) => unreachable!(),
         };
@@ -1078,16 +1081,19 @@ impl<'a> SerializeDriver<'a> {
             serializable,
             needs_finish,
         } = self.stack.pop().unwrap();
-        let event = match emitter {
-            Emitter::Seq(_) | Emitter::IndexedSeq(..) => Event::SeqEnd,
-            _ => Event::MapEnd,
-        };
+        let is_seq = matches!(emitter, Emitter::Seq(_) | Emitter::IndexedSeq(..));
         // the emitter borrows from the serializable, drop it first.
         emitter.release(&mut self.state);
         self.state.depth -= 1;
         // SAFETY: the value is held until the end of this function
         let value = unsafe { serializable.get() };
-        self.deliver(f, event, value)?;
+        // delivered as constants, so that only the part of the callback
+        // that handles them is inlined
+        if is_seq {
+            self.deliver(f, Event::SeqEnd, value)?;
+        } else {
+            self.deliver(f, Event::MapEnd, value)?;
+        }
         if needs_finish {
             value.finish(&mut self.state)?;
         }
@@ -1118,10 +1124,18 @@ impl<'a> SerializeDriver<'a> {
                 // frame stays on the stack until all of them are dropped.
                 let emitter = unsafe { &mut *(&mut frame.emitter as *mut Emitter) };
                 let next = match emitter {
-                    Emitter::Forward => {
-                        self.finish_forward()?;
-                        continue;
-                    }
+                    Emitter::Forward => match self.forwarded.take() {
+                        // `drive` paused before it serialized the value the
+                        // frame forwarded to
+                        Some((value, key)) => {
+                            is_key = key;
+                            break value;
+                        }
+                        None => {
+                            self.finish_forward()?;
+                            continue;
+                        }
+                    },
                     Emitter::Seq(emitter) => emitter.next(&mut self.state)?,
                     Emitter::Map(emitter, is_value) => {
                         if *is_value {
@@ -1277,6 +1291,85 @@ impl<'a> SerializeDriver<'a> {
         is_key: bool,
     ) -> Result<NextEvent<'static>, Error> {
         self.serialize_value(value, is_key)
+    }
+}
+
+#[test]
+fn test_forwarding() {
+    use crate::ser::Serialize;
+    use alloc::collections::BTreeMap;
+
+    /// Forwards to its value `depth` times.
+    #[derive(PartialEq, Eq, PartialOrd, Ord)]
+    struct Fwd(u64, u32);
+
+    impl Serialize for Fwd {
+        fn serialize<'a>(value: &'a Self, state: &mut State) -> Result<Emit<'a>, Error> {
+            Ok(Emit::Forward(match value.1 {
+                0 => SerializeHandle::arena(alloc::vec![value.0, value.0], state),
+                depth => SerializeHandle::arena(Fwd(value.0, depth - 1), state),
+            }))
+        }
+    }
+
+    /// Pauses before every value.
+    struct Pausing(Vec<Event<'static>>);
+
+    impl EventSink for Pausing {
+        fn event(
+            &mut self,
+            event: Event<'_>,
+            _: SerializeRef<'_>,
+            _: &mut State,
+        ) -> Result<(), Error> {
+            self.0.push(crate::event::without_len(event.to_static()));
+            Ok(())
+        }
+
+        fn pause(&mut self) -> bool {
+            true
+        }
+    }
+
+    let mut map = BTreeMap::new();
+    map.insert(Fwd(1, 2), alloc::vec![Fwd(2, 0), Fwd(3, 1)]);
+    map.insert(Fwd(4, 0), alloc::vec![]);
+    let value = (Fwd(5, 3), map);
+
+    let mut expected = Vec::new();
+    let mut driver = SerializeDriver::new(&value);
+    while let Some((event, _, _)) = driver.next().unwrap() {
+        expected.push(crate::event::without_len(event.to_static()));
+    }
+    assert_eq!(expected.len(), 28);
+
+    let mut events = Vec::new();
+    SerializeDriver::new(&value)
+        .drive(|event, _| {
+            events.push(crate::event::without_len(event.to_static()));
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(events, expected);
+
+    let mut sink = Pausing(Vec::new());
+    let mut driver = SerializeDriver::new(&value);
+    while !driver.drive_until(&mut sink).unwrap() {}
+    assert_eq!(sink.0, expected);
+
+    // pausing and continuing with `next`, at every point
+    for n in 1..20 {
+        let mut sink = Pausing(Vec::new());
+        let mut driver = SerializeDriver::new(&value);
+        for _ in 0..n {
+            if driver.drive_until(&mut sink).unwrap() {
+                break;
+            }
+        }
+        while let Some((event, _, _)) = driver.next().unwrap() {
+            sink.0.push(crate::event::without_len(event.to_static()));
+        }
+        assert_eq!(sink.0, expected);
     }
 }
 
