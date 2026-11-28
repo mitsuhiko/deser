@@ -240,7 +240,17 @@ pub(crate) fn parse_bool_with(value: &str, lenient: bool, state: &State) -> Resu
 /// a missing value.
 #[inline]
 pub(crate) fn is_empty_null(value: &str, state: &State) -> bool {
-    value.is_empty() && LexicalRules::of(state).empty_is_null
+    value.is_empty() && empty_is_null(state)
+}
+
+/// Returns `true` if empty text is a missing value.
+///
+/// Not inlined: the rules are looked up in the state and the context, the
+/// lookup would be copied into all the code that delivers atoms to
+/// optionals (and only runs for empty text).
+#[inline(never)]
+fn empty_is_null(state: &State) -> bool {
+    LexicalRules::of(state).empty_is_null
 }
 
 /// Converts the error of parsing an integer.

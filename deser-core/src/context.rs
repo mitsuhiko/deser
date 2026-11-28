@@ -177,8 +177,17 @@ impl Context {
     /// Returns the value of a type.
     #[inline]
     pub fn get<T: Debug + Send + Sync + 'static>(&self) -> Option<&T> {
+        self.get_dyn(TypeId::of::<T>())?.downcast_ref::<T>()
+    }
+
+    /// Returns the value of the type with the ID.
+    ///
+    /// Not inlined: the lookup would be copied into all the code that
+    /// looks up a type, only the cast depends on the type.
+    #[inline(never)]
+    pub(crate) fn get_dyn(&self, key: TypeId) -> Option<&dyn DebugAny> {
         let values = self.values.as_deref()?;
-        self.lookup(values, TypeId::of::<T>())?.downcast_ref::<T>()
+        Some(&**self.lookup(values, key)?)
     }
 
     #[inline]

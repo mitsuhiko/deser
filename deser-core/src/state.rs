@@ -9,7 +9,7 @@ use crate::de::CollectErrors;
 use crate::error::{Error, ErrorContext};
 use crate::event::ContainerShape;
 use crate::ext::{RawFormatId, RawFormatInfo};
-use crate::extensions::{EventData, Extensions};
+use crate::extensions::{DebugAny, EventData, Extensions};
 
 /// The input range of events without one.
 pub(crate) const NO_RANGE: (usize, usize) = (usize::MAX, 0);
@@ -394,9 +394,18 @@ impl State {
     /// value of the type.
     #[inline]
     pub fn get<T: fmt::Debug + Send + Sync + 'static>(&self) -> Option<&T> {
-        match self.extensions.get() {
+        self.get_dyn(TypeId::of::<T>())?.downcast_ref::<T>()
+    }
+
+    /// Returns the value of the type with the ID (see [`get`](Self::get)).
+    ///
+    /// Not inlined: the lookup would be copied into all the code that
+    /// looks up a type, only the cast depends on the type.
+    #[inline(never)]
+    fn get_dyn(&self, key: TypeId) -> Option<&dyn DebugAny> {
+        match self.extensions.get_dyn(key) {
             Some(value) => Some(value),
-            None => self.context.get(),
+            None => self.context.get_dyn(key),
         }
     }
 

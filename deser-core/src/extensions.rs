@@ -185,10 +185,16 @@ impl Extensions {
         self.entries.iter().position(|(k, _)| k.0 == key)
     }
 
+    #[cfg(test)]
+    fn get<T: Debug + Send + Sync + 'static>(&self) -> Option<&T> {
+        self.get_dyn(TypeId::of::<T>())?.downcast_ref::<T>()
+    }
+
+    /// Returns the value of the type with the ID.
     #[inline]
-    pub(crate) fn get<T: Debug + Send + Sync + 'static>(&self) -> Option<&T> {
-        let index = self.position(TypeId::of::<T>())?;
-        self.entries[index].1.downcast_ref::<T>()
+    pub(crate) fn get_dyn(&self, key: TypeId) -> Option<&dyn DebugAny> {
+        let index = self.position(key)?;
+        Some(&*self.entries[index].1)
     }
 
     #[inline]
