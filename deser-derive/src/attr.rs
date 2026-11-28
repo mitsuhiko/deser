@@ -1228,13 +1228,13 @@ impl<'a> ContainerAttrs<'a> {
 
         if rv.content.is_some() && rv.tag.is_none() {
             return Err(syn::Error::new(
-                proc_macro2::Span::call_site(),
+                rv.span_of("content"),
                 "content requires a tag attribute",
             ));
         }
         if rv.untagged && rv.tag.is_some() {
             return Err(syn::Error::new(
-                proc_macro2::Span::call_site(),
+                rv.span_of("untagged"),
                 "untagged cannot be combined with tag",
             ));
         }
