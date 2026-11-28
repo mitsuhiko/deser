@@ -609,15 +609,16 @@ impl<'a, 'de> DeserializeDriver<'a, 'de> {
 
     // The following functions deliver an event emitted into the driver and
     // detach its context afterwards.  They are not inlined so that the code
-    // emitting events stays small.
+    // emitting events stays small.  Without layers they jump to the
+    // functions of the core which the last layer calls as well (see
+    // `Next::emit`), so the delivery exists once.
 
     #[inline(never)]
     fn atom_event(&mut self, atom: Atom) -> Result<(), Error> {
         if !self.layers.is_empty() {
             return self.emit_layered(LayerEvent::new(Event::Atom(atom)));
         }
-        let rv = self.core.deliver_atom(atom);
-        self.core.finish_event(rv)
+        self.core.atom_event(atom, true)
     }
 
     #[inline(never)]
@@ -625,8 +626,7 @@ impl<'a, 'de> DeserializeDriver<'a, 'de> {
         if !self.layers.is_empty() {
             return self.emit_layered(LayerEvent::borrowed(Event::Atom(atom)));
         }
-        let rv = self.core.deliver_borrowed_atom(atom);
-        self.core.finish_event(rv)
+        self.core.borrowed_atom_event(atom, true)
     }
 
     #[inline(never)]
@@ -639,8 +639,7 @@ impl<'a, 'de> DeserializeDriver<'a, 'de> {
             };
             return self.emit_layered(LayerEvent::new(event));
         }
-        let rv = self.core.deliver_start(is_map, shape);
-        self.core.finish_event(rv)
+        self.core.start_event(is_map, shape, true)
     }
 
     #[inline(never)]
@@ -649,8 +648,7 @@ impl<'a, 'de> DeserializeDriver<'a, 'de> {
             let event = if is_map { Event::MapEnd } else { Event::SeqEnd };
             return self.emit_layered(LayerEvent::new(event));
         }
-        let rv = self.core.deliver_end(is_map);
-        self.core.finish_event(rv)
+        self.core.end_event(is_map, true)
     }
 
     /// Passes an event through the layers.
@@ -707,28 +705,43 @@ impl<'de> DriverCore<'de> {
         };
     }
 
-    /// Delivers an event to the sinks.
-    #[inline(always)]
-    pub(crate) fn dispatch(&mut self, event: Event<'_>) -> Result<(), Error> {
-        match event {
-            Event::Atom(atom) => self.deliver_atom(atom),
-            Event::MapStart(shape) => self.deliver_start(true, shape),
-            Event::SeqStart(shape) => self.deliver_start(false, shape),
-            Event::MapEnd => self.deliver_end(true),
-            Event::SeqEnd => self.deliver_end(false),
-        }
+    // The following functions deliver an event to the sinks, with `finish`
+    // they detach the context of the event afterwards (see `finish_event`).
+    // The driver calls them without layers, the last layer without
+    // `finish` (the driver finishes the event once the layers passed on
+    // all of their events).
+
+    #[inline(never)]
+    pub(crate) fn atom_event(&mut self, atom: Atom, finish: bool) -> Result<(), Error> {
+        let rv = self.deliver_atom(atom);
+        if finish { self.finish_event(rv) } else { rv }
     }
 
-    /// Delivers an event that borrows from the data to the sinks.
-    #[inline(always)]
-    pub(crate) fn dispatch_borrowed(&mut self, event: Event<'de>) -> Result<(), Error> {
-        match event {
-            Event::Atom(atom) => self.deliver_borrowed_atom(atom),
-            Event::MapStart(shape) => self.deliver_start(true, shape),
-            Event::SeqStart(shape) => self.deliver_start(false, shape),
-            Event::MapEnd => self.deliver_end(true),
-            Event::SeqEnd => self.deliver_end(false),
-        }
+    #[inline(never)]
+    pub(crate) fn borrowed_atom_event(
+        &mut self,
+        atom: Atom<'de>,
+        finish: bool,
+    ) -> Result<(), Error> {
+        let rv = self.deliver_borrowed_atom(atom);
+        if finish { self.finish_event(rv) } else { rv }
+    }
+
+    #[inline(never)]
+    pub(crate) fn start_event(
+        &mut self,
+        is_map: bool,
+        shape: ContainerShape,
+        finish: bool,
+    ) -> Result<(), Error> {
+        let rv = self.deliver_start(is_map, shape);
+        if finish { self.finish_event(rv) } else { rv }
+    }
+
+    #[inline(never)]
+    pub(crate) fn end_event(&mut self, is_map: bool, finish: bool) -> Result<(), Error> {
+        let rv = self.deliver_end(is_map);
+        if finish { self.finish_event(rv) } else { rv }
     }
 
     // The `deliver_*` functions deliver an event to the sinks.  If the event

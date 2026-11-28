@@ -150,8 +150,22 @@ impl<'n, 'de> Next<'n, 'de> {
         match self.layers.split_first_mut() {
             Some((layer, rest)) => layer.event(event, &mut Next::new(rest, self.core)),
             None => match event.0 {
-                Repr::Borrowed(event) => self.core.dispatch_borrowed(event),
-                Repr::Transient(event) => self.core.dispatch(event),
+                Repr::Borrowed(Event::Atom(atom)) => self.core.borrowed_atom_event(atom, false),
+                Repr::Transient(Event::Atom(atom)) => self.core.atom_event(atom, false),
+                Repr::Borrowed(Event::MapStart(shape))
+                | Repr::Transient(Event::MapStart(shape)) => {
+                    self.core.start_event(true, shape, false)
+                }
+                Repr::Borrowed(Event::SeqStart(shape))
+                | Repr::Transient(Event::SeqStart(shape)) => {
+                    self.core.start_event(false, shape, false)
+                }
+                Repr::Borrowed(Event::MapEnd) | Repr::Transient(Event::MapEnd) => {
+                    self.core.end_event(true, false)
+                }
+                Repr::Borrowed(Event::SeqEnd) | Repr::Transient(Event::SeqEnd) => {
+                    self.core.end_event(false, false)
+                }
             },
         }
     }
