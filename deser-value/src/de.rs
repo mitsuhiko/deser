@@ -1,7 +1,9 @@
 use std::borrow::Cow;
+use std::hash::BuildHasher;
 
 use deser_core::de::{Deserialize, DuplicateKeys, Sink, SinkHandle, default_atom};
 use deser_core::{Atom, Error, ErrorKind, Source, State};
+use indexmap::map::raw_entry_v1::{RawEntryApiV1, RawEntryMut};
 
 use crate::map::Map;
 use crate::seq::Seq;
@@ -28,12 +30,15 @@ enum Building {
 }
 
 /// What happens to the value of an entry of a map.
-#[derive(Default)]
+///
+/// The key is hashed once while deciding this. Inserting a new key reuses
+/// that hash instead of hashing the key again.
 enum Entry {
-    /// The entry is inserted, it replaces the value of a key that was given
-    /// before.
-    #[default]
-    Insert,
+    /// The key is new. `hash` is `BuildHasher::hash_one` of the key.
+    Insert { hash: u64 },
+    /// The key is already present and its value is replaced in place.
+    /// The stored key, including its metadata, stays.
+    Replace { index: usize },
     /// The value is added to the values of a key of a multimap that was
     /// given before.
     Repeat,
@@ -63,7 +68,7 @@ impl<'a> ValueSink<'a> {
             meta: None,
             key: None,
             slot: None,
-            entry: Entry::Insert,
+            entry: Entry::Ignore,
         }
     }
 
@@ -74,9 +79,15 @@ impl<'a> ValueSink<'a> {
                 Building::Seq(ref mut seq) => seq.items.push(value),
                 Building::Map(ref mut map) => {
                     if let Some(key) = self.key.take() {
-                        match std::mem::take(&mut self.entry) {
-                            Entry::Insert => {
-                                map.inner.entries.insert(key, value);
+                        match std::mem::replace(&mut self.entry, Entry::Ignore) {
+                            Entry::Insert { hash } => insert_new(map, hash, key, value),
+                            Entry::Replace { index } => {
+                                let Some((_, slot)) = map.get_index_mut(index) else {
+                                    panic!(
+                                        "map entry {index} disappeared while its value was parsed"
+                                    );
+                                };
+                                *slot = value;
                             }
                             Entry::Repeat => add_repeated(map, &key, value),
                             Entry::Ignore => {}
@@ -99,22 +110,56 @@ impl<'a> ValueSink<'a> {
                     .slot
                     .take()
                     .ok_or_else(|| Error::new(ErrorKind::InvalidState, "missing map key"))?;
-                if map.contains_key(&key) {
-                    self.entry = if map.is_multimap() {
+                // Same hash `IndexMap::entry` would compute. The lookup uses it
+                // now, and a new key is inserted with it later, so the key is
+                // not hashed again. The duplicate-key error stays here, before
+                // the value is parsed.
+                let entries = &map.inner.entries;
+                let hash = entries.hasher().hash_one(&key);
+                let existing = entries
+                    .raw_entry_v1()
+                    .index_from_hash(hash, |stored| stored == &key);
+                self.entry = if let Some(index) = existing {
+                    if map.is_multimap() {
                         Entry::Repeat
                     } else {
                         match DuplicateKeys::of(state) {
-                            DuplicateKeys::Last => Entry::Insert,
+                            DuplicateKeys::Last => Entry::Replace { index },
                             DuplicateKeys::First => Entry::Ignore,
                             _ => return Err(duplicate_key(&key)),
                         }
-                    };
-                }
+                    }
+                } else {
+                    Entry::Insert { hash }
+                };
                 self.key = Some(key);
             }
             _ => self.flush(),
         }
         Ok(())
+    }
+}
+
+/// Inserts a key that [`ValueSink::begin_value`] already proved absent.
+///
+/// `hash` is the hash computed there. `insert_hashed_nocheck` does not hash
+/// the key again.
+fn insert_new(map: &mut Map, hash: u64, key: Value, value: Value) {
+    match map
+        .inner
+        .entries
+        .raw_entry_mut_v1()
+        .from_key_hashed_nocheck(hash, &key)
+    {
+        RawEntryMut::Vacant(entry) => {
+            entry.insert_hashed_nocheck(hash, key, value);
+        }
+        // The map was not changed since the lookup. An occupied slot means the
+        // key is equivalent to one already stored, so keep that key and replace
+        // its value.
+        RawEntryMut::Occupied(mut entry) => {
+            entry.insert(value);
+        }
     }
 }
 
