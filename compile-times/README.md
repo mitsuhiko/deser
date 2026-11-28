@@ -151,7 +151,11 @@ parentheses is how much larger they are than hello world (in KiB).
   `Serialize` stopped being a trait object and existed twice per struct,
   like the `Erased` shims of `SerializeRef` (49 KiB with 100 types, the
   profile optimized for size has one codegen unit and is not affected).
-  `field` is `#[inline(never)]` now.
+  `field` is `#[inline(never)]` now.  The same happened to the
+  `PlainSink` methods of the serialize driver (`PlainDelivery`) and to
+  the closure that passes events to the layers (now created in
+  `deliver_layered`), which held copies of the writer's event handler
+  (5.6 KiB in the small program).
 * Functions like `to_string` only erase the type of the value
   (`SerializeRef`) and call a function that is not generic.  Going
   through `to_string_with` for every type cost 65 KiB with 100 types.
@@ -178,7 +182,35 @@ parentheses is how much larger they are than hello world (in KiB).
   (`LimitsLayer`).  Whether the context has limits is only known at
   runtime, so every program that deserializes contains the layered path
   of the driver (`emit_layered`) and the limits layer, which used to be
-  linked only into programs that add layers.
+  linked only into programs that add layers.  The last layer delivers
+  the events with the same functions as the driver without layers
+  (`DriverCore::atom_event` and friends, the driver jumps to them):
+  `Next::emit` had its own copy of the delivery of all events, 10.7 KiB.
+* **Limits inside raw values** are checked by the formats' scanners or
+  by replaying the raw value (for formats without one).  Both are only
+  referred to by the descriptions of the formats (`RawFormatInfo`), so
+  only programs with raw values contain them.  When the limits layer
+  referred to the replay, the small program got 7.5 KiB larger, which
+  crossed two 16 KiB pages of the binary (33 KiB on disk).
+* **Forwarded values** (`Emit::Forward`) are driven by the loop of the
+  serialize driver, which takes them from the driver (`forwarded`) when
+  their frame is on the top.  `drive_forwarded` held a copy of
+  `drive_value` (with the writer's event handler inlined), 3.7 KiB in the
+  small program.  Returning the forwarded value from `drive_value` to a
+  loop that checks for it first made serializing 2-3% slower.  The end
+  of containers is delivered as constant events (`drive_end`) so that
+  only the end of the writer's event handler is inlined there (1.2 KiB).
+* **Default configurations**: functions like `from_str` and `to_string`
+  used the configuration `DeserializerConfig::new()`, which holds a
+  context that the code that exists for every type had to drop.  They use
+  a reference to a constant configuration (`DEFAULT`), which saves about
+  190 bytes per type (19 KiB with 100 types).
+* **Lookups of extension values** (`State::get`, `Context::get`) are not
+  generic apart from the cast, inlined they searched the state and the
+  context in every caller.  Optionals only look up if empty text is a
+  missing value (`LexicalRules`) for empty text, out of line: the lookup
+  was inlined into every function that delivers atoms to an optional
+  field.  Together 8 KiB with 100 types.
 * **Floats** are formatted with `zmij`.  The formats used to have a
   fallback that formatted them with the standard library's `{:e}` and
   parsed them again to pick the even digits of ties.  That linked the

@@ -10,7 +10,11 @@ is faster.  The benchmark is built with one codegen unit: it holds the
 derived code of both libraries, and with more units a change to the
 derived code of one library moved the code of the other into other units
 (serde_json serialized up to 25% slower after the derived code of deser
-got smaller).
+got smaller).  The alignment of the code still moves the results of some
+benchmarks by 5%-15% after unrelated changes (point-cloud and saphyr in
+particular), building both versions with
+`RUSTFLAGS="-C llvm-args=-align-all-functions=6"` tells such shifts
+apart from real changes.
 
 ## Where deser Stands
 
