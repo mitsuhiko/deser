@@ -108,6 +108,20 @@ impl fmt::Debug for RawFormatId {
 
 type CheckRawLimits = fn(&[u8], &mut RawLimits) -> Result<(), Error>;
 
+/// How the limits of the context are checked inside a raw value.
+///
+/// Only the descriptions of formats refer to the checks, so programs
+/// without raw values do not contain them (the driver enforces limits in
+/// every program).  The replay into `LimitSink` is only in programs with
+/// raw values of formats without a scanner.
+#[derive(Clone, Copy)]
+enum LimitsCheck {
+    /// A scanner of the format checks the encoded value.
+    Scan(CheckRawLimits),
+    /// The value is replayed and its events are counted (`replay_limits`).
+    Replay(fn(&RawInput<'_>, &mut RawLimits) -> Result<(), Error>),
+}
+
 /// Describes a [`RawFormat`] at runtime.
 ///
 /// Formats that can pass on the input of values define a static of this
@@ -120,7 +134,7 @@ pub struct RawFormatInfo {
     encode: fn(SerializeRef<'_>) -> Result<Vec<u8>, Error>,
     fallback: for<'v> fn(&'v [u8]) -> Atom<'v>,
     data: Option<&'static (dyn Any + Send + Sync)>,
-    check_limits: Option<CheckRawLimits>,
+    check_limits: LimitsCheck,
 }
 
 impl RawFormatInfo {
@@ -145,7 +159,7 @@ impl RawFormatInfo {
             encode,
             fallback,
             data: None,
-            check_limits: None,
+            check_limits: LimitsCheck::Replay(replay_limits),
         }
     }
 
@@ -163,7 +177,7 @@ impl RawFormatInfo {
     /// Installs a scanner that checks limits without interpreting raw data.
     #[doc(hidden)]
     pub const fn set_check_limits(&mut self, check: CheckRawLimits) {
-        self.check_limits = Some(check);
+        self.check_limits = LimitsCheck::Scan(check);
     }
 
     /// Returns the data of the format (see [`set_data`](Self::set_data)).
@@ -324,14 +338,8 @@ impl<'a> RawInput<'a> {
     /// Checks limits on the encoded contents, not on the opaque extension atom.
     pub(crate) fn check_limits(&self, limits: &mut RawLimits) -> Result<(), Error> {
         let result = match self.format.check_limits {
-            Some(check) => check(&self.bytes, limits),
-            None => {
-                let mut state = State::new();
-                self.replay(
-                    SinkHandle::arena(LimitSink { limits, end: None }, &mut state),
-                    &mut state,
-                )
-            }
+            LimitsCheck::Scan(check) => check(&self.bytes, limits),
+            LimitsCheck::Replay(check) => check(self, limits),
         };
         // Scanner offsets refer to the raw input, not the enclosing stream.
         // Let the outer driver attach the location and context of the raw value.
@@ -361,6 +369,15 @@ pub(crate) fn parse_into<'de>(
         // the input lives shorter than the data of the sink
         driver.transient(|driver| (input.format.replay)(&input.bytes, driver))
     })
+}
+
+/// Checks the limits inside a raw value of a format without a scanner.
+fn replay_limits(input: &RawInput<'_>, limits: &mut RawLimits) -> Result<(), Error> {
+    let mut state = State::new();
+    input.replay(
+        SinkHandle::arena(LimitSink { limits, end: None }, &mut state),
+        &mut state,
+    )
 }
 
 /// Counts the events of formats without a dedicated raw limit scanner.
