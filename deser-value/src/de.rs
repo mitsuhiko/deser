@@ -140,14 +140,27 @@ impl<'a> ValueSink<'a> {
     }
 }
 
+/// Entries reserved for a map whose length is not known yet.
+///
+/// The first hash table holds 3 entries. Requesting 4 selects the next
+/// one, so an object of at most 4 keys is stored without rebuilding that
+/// table. The reservation happens on the first key: an empty object
+/// allocates nothing beyond the map itself.
+const INITIAL_UNKNOWN_MAP: usize = 4;
+
 /// Inserts a key that [`ValueSink::begin_value`] already proved absent.
 ///
 /// `hash` is the hash computed there. `insert_hashed_nocheck` does not hash
 /// the key again.
 fn insert_new(map: &mut Map, hash: u64, key: Value, value: Value) {
-    match map
-        .inner
-        .entries
+    // A map built with a known length already reserved its capacity; an
+    // unknown one still has capacity 0 here and would rebuild the table
+    // once it holds more than 3 entries.
+    let entries = &mut map.inner.entries;
+    if entries.capacity() == 0 {
+        entries.reserve_exact(INITIAL_UNKNOWN_MAP);
+    }
+    match entries
         .raw_entry_mut_v1()
         .from_key_hashed_nocheck(hash, &key)
     {
@@ -486,5 +499,41 @@ impl<'de> Deserialize<'de> for Map {
     /// replaced.
     fn deserialize_update<'out>(value: &'out mut Self, state: &mut State) -> SinkHandle<'out, 'de> {
         SinkHandle::arena(ValueSink::new(Out::UpdateMap(value)), state)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unknown_map_reserves_four_entries_on_the_first_key() {
+        let mut map = Map::new();
+        assert_eq!(map.inner.entries.capacity(), 0);
+        insert_new(&mut map, 1, Value::from("a"), Value::from(1));
+        let capacity = map.inner.entries.capacity();
+        assert!(
+            // 7 is the capacity of hashbrown's next table up from 3
+            (INITIAL_UNKNOWN_MAP..8).contains(&capacity),
+            "capacity {capacity}"
+        );
+        insert_new(&mut map, 2, Value::from("b"), Value::from(2));
+        insert_new(&mut map, 3, Value::from("c"), Value::from(3));
+        insert_new(&mut map, 4, Value::from("d"), Value::from(4));
+        assert_eq!(map.len(), 4);
+        assert_eq!(
+            map.inner.entries.capacity(),
+            capacity,
+            "a fourth entry rebuilt the table"
+        );
+    }
+
+    #[test]
+    fn known_map_capacity_is_left_alone() {
+        let mut map = Map::with_capacity(1);
+        let capacity = map.inner.entries.capacity();
+        assert!(capacity > 0);
+        insert_new(&mut map, 1, Value::from("a"), Value::from(1));
+        assert_eq!(map.inner.entries.capacity(), capacity);
     }
 }
