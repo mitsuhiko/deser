@@ -1,7 +1,9 @@
 use std::borrow::Cow;
+use std::hash::BuildHasher;
 
 use deser_core::de::{Deserialize, DuplicateKeys, Sink, SinkHandle, default_atom};
 use deser_core::{Atom, Error, ErrorKind, Source, State};
+use indexmap::map::raw_entry_v1::{RawEntryApiV1, RawEntryMut};
 
 use crate::map::Map;
 use crate::seq::Seq;
@@ -28,12 +30,15 @@ enum Building {
 }
 
 /// What happens to the value of an entry of a map.
-#[derive(Default)]
+///
+/// The key is hashed once while deciding this. Inserting a new key reuses
+/// that hash instead of hashing the key again.
 enum Entry {
-    /// The entry is inserted, it replaces the value of a key that was given
-    /// before.
-    #[default]
-    Insert,
+    /// The key is new. `hash` is `BuildHasher::hash_one` of the key.
+    Insert { hash: u64 },
+    /// The key is already present and its value is replaced in place.
+    /// The stored key, including its metadata, stays.
+    Replace { index: usize },
     /// The value is added to the values of a key of a multimap that was
     /// given before.
     Repeat,
@@ -63,7 +68,7 @@ impl<'a> ValueSink<'a> {
             meta: None,
             key: None,
             slot: None,
-            entry: Entry::Insert,
+            entry: Entry::Ignore,
         }
     }
 
@@ -74,9 +79,15 @@ impl<'a> ValueSink<'a> {
                 Building::Seq(ref mut seq) => seq.items.push(value),
                 Building::Map(ref mut map) => {
                     if let Some(key) = self.key.take() {
-                        match std::mem::take(&mut self.entry) {
-                            Entry::Insert => {
-                                map.inner.entries.insert(key, value);
+                        match std::mem::replace(&mut self.entry, Entry::Ignore) {
+                            Entry::Insert { hash } => insert_new(map, hash, key, value),
+                            Entry::Replace { index } => {
+                                let Some((_, slot)) = map.get_index_mut(index) else {
+                                    panic!(
+                                        "map entry {index} disappeared while its value was parsed"
+                                    );
+                                };
+                                *slot = value;
                             }
                             Entry::Repeat => add_repeated(map, &key, value),
                             Entry::Ignore => {}
@@ -99,22 +110,69 @@ impl<'a> ValueSink<'a> {
                     .slot
                     .take()
                     .ok_or_else(|| Error::new(ErrorKind::InvalidState, "missing map key"))?;
-                if map.contains_key(&key) {
-                    self.entry = if map.is_multimap() {
+                // Same hash `IndexMap::entry` would compute. The lookup uses it
+                // now, and a new key is inserted with it later, so the key is
+                // not hashed again. The duplicate-key error stays here, before
+                // the value is parsed.
+                let entries = &map.inner.entries;
+                let hash = entries.hasher().hash_one(&key);
+                let existing = entries
+                    .raw_entry_v1()
+                    .index_from_hash(hash, |stored| stored == &key);
+                self.entry = if let Some(index) = existing {
+                    if map.is_multimap() {
                         Entry::Repeat
                     } else {
                         match DuplicateKeys::of(state) {
-                            DuplicateKeys::Last => Entry::Insert,
+                            DuplicateKeys::Last => Entry::Replace { index },
                             DuplicateKeys::First => Entry::Ignore,
                             _ => return Err(duplicate_key(&key)),
                         }
-                    };
-                }
+                    }
+                } else {
+                    Entry::Insert { hash }
+                };
                 self.key = Some(key);
             }
             _ => self.flush(),
         }
         Ok(())
+    }
+}
+
+/// Entries reserved for a map whose length is not known yet.
+///
+/// The first hash table holds 3 entries. Requesting 4 selects the next
+/// one, so an object of at most 4 keys is stored without rebuilding that
+/// table. The reservation happens on the first key: an empty object
+/// allocates nothing beyond the map itself.
+const INITIAL_UNKNOWN_MAP: usize = 4;
+
+/// Inserts a key that [`ValueSink::begin_value`] already proved absent.
+///
+/// `hash` is the hash computed there. `insert_hashed_nocheck` does not hash
+/// the key again.
+fn insert_new(map: &mut Map, hash: u64, key: Value, value: Value) {
+    // A map built with a known length already reserved its capacity; an
+    // unknown one still has capacity 0 here and would rebuild the table
+    // once it holds more than 3 entries.
+    let entries = &mut map.inner.entries;
+    if entries.capacity() == 0 {
+        entries.reserve_exact(INITIAL_UNKNOWN_MAP);
+    }
+    match entries
+        .raw_entry_mut_v1()
+        .from_key_hashed_nocheck(hash, &key)
+    {
+        RawEntryMut::Vacant(entry) => {
+            entry.insert_hashed_nocheck(hash, key, value);
+        }
+        // The map was not changed since the lookup. An occupied slot means the
+        // key is equivalent to one already stored, so keep that key and replace
+        // its value.
+        RawEntryMut::Occupied(mut entry) => {
+            entry.insert(value);
+        }
     }
 }
 
@@ -441,5 +499,41 @@ impl<'de> Deserialize<'de> for Map {
     /// replaced.
     fn deserialize_update<'out>(value: &'out mut Self, state: &mut State) -> SinkHandle<'out, 'de> {
         SinkHandle::arena(ValueSink::new(Out::UpdateMap(value)), state)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unknown_map_reserves_four_entries_on_the_first_key() {
+        let mut map = Map::new();
+        assert_eq!(map.inner.entries.capacity(), 0);
+        insert_new(&mut map, 1, Value::from("a"), Value::from(1));
+        let capacity = map.inner.entries.capacity();
+        assert!(
+            // 7 is the capacity of hashbrown's next table up from 3
+            (INITIAL_UNKNOWN_MAP..8).contains(&capacity),
+            "capacity {capacity}"
+        );
+        insert_new(&mut map, 2, Value::from("b"), Value::from(2));
+        insert_new(&mut map, 3, Value::from("c"), Value::from(3));
+        insert_new(&mut map, 4, Value::from("d"), Value::from(4));
+        assert_eq!(map.len(), 4);
+        assert_eq!(
+            map.inner.entries.capacity(),
+            capacity,
+            "a fourth entry rebuilt the table"
+        );
+    }
+
+    #[test]
+    fn known_map_capacity_is_left_alone() {
+        let mut map = Map::with_capacity(1);
+        let capacity = map.inner.entries.capacity();
+        assert!(capacity > 0);
+        insert_new(&mut map, 1, Value::from("a"), Value::from(1));
+        assert_eq!(map.inner.entries.capacity(), capacity);
     }
 }
