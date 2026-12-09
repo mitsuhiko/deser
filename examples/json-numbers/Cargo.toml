@@ -8,7 +8,7 @@ publish = false
 [dependencies]
 deser = { path = "../../deser", features = ["derive", "jiff"] }
 deser-json = { path = "../../deser-json" }
-jiff = "0.2.14"
+jiff = "1"
 
 [[bin]]
 name = "json-numbers"

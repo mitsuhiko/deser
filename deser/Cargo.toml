@@ -57,7 +57,7 @@ deser = { path = ".", features = ["derive"] }
 # the tests of the well-known types (with the features of the same name)
 bigdecimal = { version = "0.4", default-features = false, features = ["std"] }
 chrono = { version = "0.4.38", default-features = false }
-jiff = { version = "0.2.14", default-features = false, features = ["std"] }
+jiff = { version = "1", default-features = false, features = ["std"] }
 num-bigint = { version = "0.4", default-features = false, features = ["std"] }
 rust_decimal = { version = "1.33", default-features = false, features = ["std"] }
 time = { version = "0.3.40", default-features = false, features = ["macros"] }

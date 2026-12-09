@@ -8,7 +8,7 @@ use deser_toml::{from_str, to_string};
 #[derive(Deserialize, Serialize, Debug, PartialEq)]
 struct Event {
     start: jiff::Timestamp,
-    zoned: jiff::Zoned,
+    zoned: jiff::ZonedDateTime,
     local: jiff::civil::DateTime,
     day: jiff::civil::Date,
     at: jiff::civil::Time,

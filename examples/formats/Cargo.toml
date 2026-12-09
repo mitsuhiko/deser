@@ -12,7 +12,7 @@ deser-json = { path = "../../deser-json" }
 deser-msgpack = { path = "../../deser-msgpack" }
 deser-toml = { path = "../../deser-toml" }
 deser-yaml = { path = "../../deser-yaml" }
-jiff = "0.2.14"
+jiff = "1"
 uuid = "1"
 
 [[bin]]

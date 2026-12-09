@@ -32,7 +32,7 @@ zmij = "1.0.23"
 deser = { version = "0.10.2", path = "../deser", features = ["derive", "jiff"] }
 deser-encoding = { path = "../deser-encoding" }
 deser-location = { version = "0.10.2", path = "../deser-location" }
-jiff = "0.2.14"
+jiff = "1"
 deser-json = { version = "0.10.2", path = "../deser-json" }
 
 [[test]]
