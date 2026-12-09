@@ -41,7 +41,7 @@ open-enums = ["derive"]
 # types of these crates serialize as well-known extension types
 bigdecimal = { version = "0.4", optional = true, default-features = false }
 chrono = { version = "0.4.38", optional = true, default-features = false }
-jiff = { version = "0.2.14", optional = true, default-features = false, features = ["alloc"] }
+jiff = { version = "1", optional = true, default-features = false, features = ["alloc"] }
 num-bigint = { version = "0.4", optional = true, default-features = false }
 rust_decimal = { version = "1.33", optional = true, default-features = false }
 time = { version = "0.3.40", optional = true, default-features = false }
