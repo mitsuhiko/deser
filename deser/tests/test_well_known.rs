@@ -340,7 +340,7 @@ fn test_std() {
 #[test]
 fn test_jiff() {
     use jiff::civil::{Date as JDate, DateTime, Time as JTime, date, time};
-    use jiff::{SignedDuration, Timestamp as JTimestamp, Zoned};
+    use jiff::{SignedDuration, Timestamp as JTimestamp, ZonedDateTime};
 
     let check = |atom: Atom, expected: &str| match atom {
         Atom::Ext(ref ext) => assert_eq!(ext.fallback(), Atom::Str(expected.into())),
@@ -360,11 +360,14 @@ fn test_jiff() {
         before
     );
 
-    let zoned: Zoned = "1979-05-27T00:32:00-07:00[-07:00]".parse().unwrap();
+    let zoned: ZonedDateTime = "1979-05-27T00:32:00-07:00[-07:00]".parse().unwrap();
     check(serialize(&zoned), "1979-05-27T00:32:00-07:00");
-    assert_eq!(deserialize::<Zoned, _>(serialize(&zoned)).unwrap(), zoned);
+    assert_eq!(
+        deserialize::<ZonedDateTime, _>(serialize(&zoned)).unwrap(),
+        zoned
+    );
     // jiff's own formats are accepted as well
-    let zoned: Zoned = deserialize("1979-05-27T00:32:00-07:00[-07:00]").unwrap();
+    let zoned: ZonedDateTime = deserialize("1979-05-27T00:32:00-07:00[-07:00]").unwrap();
     assert_eq!(zoned.offset().seconds(), -7 * 3600);
 
     let dt: DateTime = date(1979, 5, 27).at(7, 32, 0, 0);

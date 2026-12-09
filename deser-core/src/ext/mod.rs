@@ -67,7 +67,7 @@
 //!
 //! * [`std::time::SystemTime`] as [`Timestamp`] and
 //!   [`core::time::Duration`] as [`Duration`].
-//! * `jiff` (feature `jiff`): `Timestamp` as [`Timestamp`], `Zoned`,
+//! * `jiff` (feature `jiff`): `Timestamp` as [`Timestamp`], `ZonedDateTime`,
 //!   `civil::DateTime`, `civil::Date` and `civil::Time` as [`Datetime`],
 //!   `SignedDuration` as [`Duration`].
 //! * `chrono` (feature `chrono`): `DateTime<Utc>` as [`Timestamp`],

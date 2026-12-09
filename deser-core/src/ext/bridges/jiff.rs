@@ -1,6 +1,6 @@
 use ::jiff::civil;
 use ::jiff::tz::{self, TimeZone};
-use ::jiff::{SignedDuration, Zoned};
+use ::jiff::{SignedDuration, ZonedDateTime};
 use alloc::string::ToString;
 
 use crate::error::Error;
@@ -115,7 +115,7 @@ impl Bridge for civil::DateTime {
     }
 }
 
-impl Bridge for Zoned {
+impl Bridge for ZonedDateTime {
     type Known = Datetime;
 
     const EXPECTING: &'static str = "offset date-time";
@@ -140,17 +140,17 @@ impl Bridge for Zoned {
 
     /// Converts an offset date-time into a zoned date-time with a fixed
     /// offset.
-    fn from_known(value: Datetime) -> Result<Zoned, Error> {
+    fn from_known(value: Datetime) -> Result<ZonedDateTime, Error> {
         let (date, time, offset) = value.expect_offset_datetime()?;
         let datetime = civil::DateTime::from_parts(date_from_known(date)?, time_from_known(time)?);
         let offset =
             tz::Offset::from_seconds(i32::from(offset.minutes()) * 60).map_err(jiff_error)?;
         TimeZone::fixed(offset)
-            .to_zoned(datetime)
+            .to_zoned_datetime(datetime)
             .map_err(jiff_error)
     }
 
-    fn parse_fallback(value: &str) -> Option<Zoned> {
+    fn parse_fallback(value: &str) -> Option<ZonedDateTime> {
         value.parse().ok()
     }
 }
@@ -202,7 +202,7 @@ impl_bridge!(
     civil::Date,
     civil::Time,
     civil::DateTime,
-    Zoned,
+    ZonedDateTime,
     ::jiff::Timestamp,
     SignedDuration,
 );
